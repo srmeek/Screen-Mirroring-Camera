@@ -52,6 +52,7 @@ button svg{width:22px;height:22px;flex:none}
   <video id="v" playsinline autoplay muted></video>
   <canvas id="c"></canvas>
 </div>
+<video id="out" playsinline muted autoplay style="position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none"></video>
 
 <div id="bar">
   <button id="flip" type="button" aria-label="Switch camera">
@@ -126,6 +127,32 @@ button svg{width:22px;height:22px;flex:none}
     await v.play().catch(() => {});
   }
 
+  // Mirrored/rotated copy of the feed, drawn to a canvas and streamed into a
+  // second <video>, so the phone's own full-screen video player shows it right.
+  const out = $('out'), pc = document.createElement('canvas'), px = pc.getContext('2d');
+  let piping = false;
+  function drawOut() {
+    const src = st.frozen ? c : v;
+    const w = st.frozen ? c.width : v.videoWidth, h = st.frozen ? c.height : v.videoHeight;
+    if (!w || !h) return;
+    const W = st.rot ? h : w, H = st.rot ? w : h;
+    if (pc.width !== W || pc.height !== H) { pc.width = W; pc.height = H; }
+    px.save();
+    px.translate(W / 2, H / 2);
+    if (st.rot) px.rotate(Math.PI / 2);
+    if (st.mirror) px.scale(-1, 1);
+    px.drawImage(src, -w / 2, -h / 2, w, h);
+    px.restore();
+  }
+  function startPipe() {
+    if (piping || !pc.captureStream) return;
+    piping = true;
+    drawOut();
+    setInterval(drawOut, 33);
+    out.srcObject = pc.captureStream(30);
+    out.play().catch(() => {});
+  }
+
   async function keepAwake() {
     try { if ('wakeLock' in navigator) lock = await navigator.wakeLock.request('screen'); } catch (e) {}
   }
@@ -141,6 +168,7 @@ button svg{width:22px;height:22px;flex:none}
     try {
       await startCam();
       $('start').hidden = true;
+      startPipe();
       keepAwake();
       render();
     } catch (e) {
@@ -171,23 +199,18 @@ button svg{width:22px;height:22px;flex:none}
     }
     render();
   });
-  const standalone = navigator.standalone || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
-  if (standalone) $('fs').hidden = true;
   function say(t) { $('hint').textContent = t; showHint(); setTimeout(() => $('hint').textContent = 'Tap anywhere to show buttons', 6000); }
-  $('fs').addEventListener('click', async e => {
+  $('fs').addEventListener('click', e => {
     e.stopPropagation();
-    const d = document, el = d.documentElement;
-    if (d.fullscreenElement || d.webkitFullscreenElement) {
-      (d.exitFullscreen || d.webkitExitFullscreen).call(d); return;
-    }
+    drawOut();
+    const vid = piping ? out : v;
+    out.play().catch(() => {});
     try {
-      if (el.requestFullscreen && d.fullscreenEnabled) { await el.requestFullscreen(); return; }
-      if (el.webkitRequestFullscreen && d.webkitFullscreenEnabled) { el.webkitRequestFullscreen(); return; }
+      if (vid.webkitEnterFullscreen && !vid.requestFullscreen) { vid.webkitEnterFullscreen(); return; }
+      if (vid.requestFullscreen) { vid.requestFullscreen().catch(() => vid.webkitEnterFullscreen?.()); return; }
+      if (vid.webkitEnterFullscreen) { vid.webkitEnterFullscreen(); return; }
     } catch (err) {}
-    if (v.webkitEnterFullscreen) {
-      try { v.webkitEnterFullscreen(); return; } catch (err) {}
-    }
-    say('For full screen: tap Share, then Add to Home Screen, and open it from there');
+    say('Full screen isn’t available here. Try Share, then Add to Home Screen.');
   });
   $('hide').addEventListener('click', e => { e.stopPropagation(); document.body.classList.add('hide'); showHint(); });
   stage.addEventListener('click', () => document.body.classList.remove('hide'));
