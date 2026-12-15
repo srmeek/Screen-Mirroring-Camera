@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live camera</title>
+<meta name="claude:search" content="A full-screen live camera viewer for a phone. Shows the camera feed edge to edge with simple controls to switch front and back cameras, mirror the image, rotate, zoom to fill and freeze the picture. Like a magic mirror or a document camera app for showing yourself on a TV.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Live camera">
+<meta name="theme-color" content="#000000">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:#000;color:#fff;overflow:hidden;
+  font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;inset:0;display:grid;place-items:center;overflow:hidden;background:#000}
+video{display:block;width:100%;height:100%;object-fit:contain;transition:transform .25s}
+#stage.fill video{object-fit:cover}
+#stage.rot video{width:100vh;height:100vw;width:100dvh;height:100dvw}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:none}
+#stage.frozen canvas{display:block}
+
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;flex-wrap:wrap;gap:10px;
+  padding:14px max(14px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));
+  background:linear-gradient(transparent,rgba(0,0,0,.7));transition:opacity .3s}
+body.hide #bar{opacity:0;pointer-events:none}
+button{appearance:none;border:0;border-radius:999px;min-height:48px;min-width:48px;padding:0 18px;
+  font:600 15px/1 inherit;color:#fff;background:rgba(255,255,255,.18);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+button[aria-pressed=true]{background:#ffd23f;color:#111}
+button:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
+button svg{width:22px;height:22px;flex:none}
+
+#start{position:fixed;inset:0;display:grid;place-items:center;text-align:center;padding:24px;
+  background:radial-gradient(circle at 50% 40%,#2b2f6b,#0b0c1f 70%)}
+#start h1{font-size:clamp(32px,8vw,52px);line-height:1.05;margin:0 0 12px}
+#start p{margin:0 auto 28px;max-width:30em;color:#c9cbe8}
+#go{background:#ffd23f;color:#111;font-size:19px;min-height:60px;padding:0 34px}
+#msg{color:#ffb4a8;margin-top:20px;max-width:30em}
+#start[hidden]{display:none}
+#hint{position:fixed;top:max(14px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+  background:rgba(0,0,0,.55);padding:8px 14px;border-radius:999px;font-size:14px;transition:opacity .4s;pointer-events:none}
+@media (prefers-reduced-motion:reduce){video,#bar,#hint{transition:none}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="v" playsinline autoplay muted></video>
+  <canvas id="c"></canvas>
+</div>
+
+<div id="bar">
+  <button id="flip" type="button" aria-label="Switch camera">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9 13a3 3 0 0 1 5.2-2M15 13a3 3 0 0 1-5.2 2"/><path d="M14 9.5V11h-1.5M10 16.5V15h1.5"/></svg>
+    <span>Switch</span></button>
+  <button id="mirror" type="button" aria-pressed="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M8 7 3 12l5 5z"/><path d="m16 7 5 5-5 5"/></svg>
+    <span>Mirror</span></button>
+  <button id="rot" type="button" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 4v5h-5"/></svg>
+    <span>Rotate</span></button>
+  <button id="fill" type="button" aria-pressed="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    <span>Fill</span></button>
+  <button id="freeze" type="button" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 5v14M15 5v14"/></svg>
+    <span>Freeze</span></button>
+  <button id="hide" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-2.6 3.3M6.2 7.6A17 17 0 0 0 2.5 12S6 18 12 18c1.5 0 2.8-.3 4-.9"/></svg>
+    <span>Hide</span></button>
+</div>
+
+<div id="hint" style="opacity:0">Tap anywhere to show buttons</div>
+
+<div id="start">
+  <div>
+    <h1>Live camera</h1>
+    <p>Mirror your phone to the TV, tap Start, and turn the phone sideways. Turn off Portrait Orientation Lock in Control Center so the picture can go landscape.</p>
+    <button id="go" type="button">Start camera</button>
+    <div id="msg" role="alert"></div>
+  </div>
+</div>
+
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const v = $('v'), c = $('c'), stage = $('stage');
+  const st = {facing:'user', mirror:true, rot:false, fill:true, frozen:false};
+  let stream = null, lock = null, hintT = 0;
+
+  try { Object.assign(st, JSON.parse(localStorage.getItem('livecam') || '{}'), {frozen:false}); } catch (e) {}
+  const save = () => { try { localStorage.setItem('livecam', JSON.stringify(st)); } catch (e) {} };
+
+  function render() {
+    const sx = st.mirror ? -1 : 1;
+    v.style.transform = `${st.rot ? 'rotate(90deg) ' : ''}scaleX(${sx})`;
+    c.style.transform = v.style.transform;
+    stage.classList.toggle('fill', st.fill);
+    stage.classList.toggle('rot', st.rot);
+    stage.classList.toggle('frozen', st.frozen);
+    $('mirror').setAttribute('aria-pressed', st.mirror);
+    $('rot').setAttribute('aria-pressed', st.rot);
+    $('fill').setAttribute('aria-pressed', st.fill);
+    $('freeze').setAttribute('aria-pressed', st.frozen);
+    $('freeze').querySelector('span').textContent = st.frozen ? 'Unfreeze' : 'Freeze';
+    save();
+  }
+
+  async function startCam() {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('This browser can’t open the camera here. Open the page in Safari from an https:// address (for example GitHub Pages).');
+    }
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: st.facing, width: {ideal: 1920}, height: {ideal: 1080} }
+    });
+    v.srcObject = stream;
+    await v.play().catch(() => {});
+  }
+
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator) lock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+
+  function showHint() {
+    $('hint').style.opacity = 1;
+    clearTimeout(hintT);
+    hintT = setTimeout(() => $('hint').style.opacity = 0, 2200);
+  }
+
+  $('go').addEventListener('click', async () => {
+    $('msg').textContent = '';
+    try {
+      await startCam();
+      $('start').hidden = true;
+      keepAwake();
+      render();
+    } catch (e) {
+      $('msg').textContent = e.name === 'NotAllowedError'
+        ? 'Camera permission was blocked. In Settings › Safari › Camera, choose Ask or Allow, then try again.'
+        : (e.message || 'Couldn’t start the camera.');
+    }
+  });
+
+  $('flip').addEventListener('click', async e => {
+    e.stopPropagation();
+    st.facing = st.facing === 'user' ? 'environment' : 'user';
+    st.mirror = st.facing === 'user';
+    st.frozen = false;
+    try { await startCam(); } catch (err) {}
+    render();
+  });
+  $('mirror').addEventListener('click', e => { e.stopPropagation(); st.mirror = !st.mirror; render(); });
+  $('rot').addEventListener('click', e => { e.stopPropagation(); st.rot = !st.rot; render(); });
+  $('fill').addEventListener('click', e => { e.stopPropagation(); st.fill = !st.fill; render(); });
+  $('freeze').addEventListener('click', e => {
+    e.stopPropagation();
+    st.frozen = !st.frozen;
+    if (st.frozen && v.videoWidth) {
+      c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext('2d').drawImage(v, 0, 0);
+      c.style.objectFit = st.fill ? 'cover' : 'contain';
+    }
+    render();
+  });
+  $('hide').addEventListener('click', e => { e.stopPropagation(); document.body.classList.add('hide'); showHint(); });
+  stage.addEventListener('click', () => document.body.classList.remove('hide'));
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && stream) { keepAwake(); if (!stream.active) startCam().catch(() => {}); }
+  });
+
+  render();
+}
+</script>
+</body>
+</html>
